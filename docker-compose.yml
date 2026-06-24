@@ -1,0 +1,71 @@
+version: "3.9"
+
+services:
+
+  db:
+    image: postgres:16-alpine
+    container_name: turnos_db
+    environment:
+      POSTGRES_USER:     wellspring
+      POSTGRES_PASSWORD: db_secret
+      POSTGRES_DB:       turnos_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wellspring -d turnos_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: turnos_api
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV:                   development
+      DATABASE_URL:               postgresql://wellspring:db_secret@db:5432/turnos_db
+      INSTITUTION_NAME:           ${INSTITUTION_NAME:-Mi Institución}
+      INSTITUTION_DOMAIN:         ${INSTITUTION_DOMAIN:-institucion.edu.ar}
+      INSTITUTION_STUDENT_DOMAIN: ${INSTITUTION_STUDENT_DOMAIN:-institucion.edu.ar}
+      FRONTEND_URL:               http://localhost:5173
+      JWT_SECRET:                 ${JWT_SECRET:-cambiar_en_produccion_min32chars_xD}
+      JWT_EXPIRES_IN:             7d
+      GOOGLE_CLIENT_ID:           ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET:       ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI:        http://localhost:3000/api/calendar/oauth-callback
+      GOOGLE_CALENDAR_SCOPES:     https://www.googleapis.com/auth/calendar
+      MAIL_USER:                  ${MAIL_USER:-}
+      MAIL_PASS:                  ${MAIL_PASS:-}
+      MAIL_FROM:                  ${MAIL_FROM:-noreply@institucion.edu.ar}
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+    command: sh -c "npx prisma migrate deploy --schema=./src/prisma/schema.prisma && npx tsx src/prisma/seed.ts && npm run dev"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: turnos_frontend
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_URL:               http://localhost:3000/api
+      VITE_INSTITUTION_NAME:      ${INSTITUTION_NAME:-Mi Institución}
+      VITE_INSTITUTION_DOMAIN:    ${INSTITUTION_DOMAIN:-institucion.edu.ar}
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:

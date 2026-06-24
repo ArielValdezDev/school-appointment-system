@@ -1,0 +1,282 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── ENUMS ────────────────────────────────────────────────────
+
+enum Role {
+  USER
+  TUTOR
+  ADMIN
+}
+
+enum Section {
+  KINDER
+  PRIMARIA
+  SECUNDARIA
+  ADMINISTRACION
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  REJECTED
+  CANCELLED_BY_USER
+  CANCELLED_BY_TUTOR
+}
+
+enum NotificationType {
+  REQUEST_RECEIVED
+  APPOINTMENT_CONFIRMED
+  APPOINTMENT_REJECTED
+  CANCELLED_BY_USER
+  CANCELLED_BY_TUTOR
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  REVOKED
+}
+
+// ─── MODELOS ──────────────────────────────────────────────────
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password  String
+  name      String
+  role      Role     @default(USER)
+  section   Section?
+  jobTitle  String?
+  avatarUrl String?
+
+  deletedAt          DateTime?
+
+  googleAccessToken  String?
+  googleRefreshToken String?
+  googleTokenExpiry  DateTime?
+
+  // Config global de slots para este tutor
+  meetingDuration   Int @default(30)  // minutos que dura cada reunión
+  breakBetweenSlots Int @default(0)   // minutos libres entre reuniones
+
+  appointmentsAsUser  Appointment[] @relation("UserAppointments")
+  appointmentsAsTutor Appointment[] @relation("TutorAppointments")
+  availabilities      Availability[]
+  notifications       Notification[]
+  invitationsSent       Invitation[]        @relation("InvitedBy")
+  registrationCodes    RegistrationCode[]
+  passwordResetTokens  PasswordResetToken[]
+  tutorRooms           MeetingRoom[]          @relation("TutorRooms")
+  participantRooms     MeetingParticipant[]   @relation("UserRooms")
+  invitationAccepted  Invitation[]   @relation("AcceptedInvitations")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("users")
+}
+
+model Availability {
+  id        String  @id @default(cuid())
+  tutor     User    @relation(fields: [tutorId], references: [id], onDelete: Cascade)
+  tutorId   String
+
+  dayOfWeek Int     // 0=Dom ... 6=Sáb
+  startTime String  // "09:00"
+  endTime   String  // "17:00"
+  isActive  Boolean @default(true)
+
+  // Override por día: si están seteados, sobreescriben la config global del tutor
+  meetingDuration   Int?  // null = usar el global
+  breakBetweenSlots Int?  // null = usar el global
+
+  blockedDates BlockedDate[]
+
+  createdAt DateTime @default(now())
+
+  @@map("availabilities")
+}
+
+model BlockedDate {
+  id             String       @id @default(cuid())
+  availability   Availability @relation(fields: [availabilityId], references: [id], onDelete: Cascade)
+  availabilityId String
+  date           DateTime
+  reason         String?
+
+  @@map("blocked_dates")
+}
+
+model Appointment {
+  id      String @id @default(cuid())
+
+  user    User   @relation("UserAppointments",  fields: [userId],  references: [id])
+  userId  String
+  tutor   User   @relation("TutorAppointments", fields: [tutorId], references: [id])
+  tutorId String
+
+  scheduledAt DateTime
+  duration    Int       @default(30)
+  reason      String?
+  status      AppointmentStatus @default(PENDING)
+
+  googleCalendarEventId String?
+
+  statusHistory StatusChange[]
+  notifications Notification[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("appointments")
+}
+
+model StatusChange {
+  id            String      @id @default(cuid())
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  appointmentId String
+
+  from      AppointmentStatus
+  to        AppointmentStatus
+  changedBy String
+  note      String?
+
+  createdAt DateTime @default(now())
+
+  @@map("status_changes")
+}
+
+model Notification {
+  id      String           @id @default(cuid())
+  user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId  String
+  type    NotificationType
+  read    Boolean          @default(false)
+  payload Json
+
+  appointment   Appointment? @relation(fields: [appointmentId], references: [id])
+  appointmentId String?
+
+  createdAt DateTime @default(now())
+
+  @@map("notifications")
+}
+
+model Invitation {
+  id        String           @id @default(cuid())
+  email     String
+  name      String
+  section   Section
+  jobTitle  String
+  token     String           @unique @default(cuid())
+  status    InvitationStatus @default(PENDING)
+  expiresAt DateTime
+
+  invitedBy    User   @relation("InvitedBy", fields: [invitedById], references: [id])
+  invitedById  String
+  acceptedBy   User?  @relation("AcceptedInvitations", fields: [acceptedById], references: [id])
+  acceptedById String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("invitations")
+}
+
+model RegistrationCode {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  active    Boolean  @default(true)
+  expiresAt DateTime?
+  usageCount Int     @default(0)
+  createdBy   User   @relation(fields: [createdById], references: [id])
+  createdById String
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("registration_codes")
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@map("password_reset_tokens")
+}
+
+model LoginAttempt {
+  id        String   @id @default(cuid())
+  email     String
+  ip        String
+  success   Boolean
+  createdAt DateTime @default(now())
+
+  @@index([email, createdAt])
+  @@index([ip, createdAt])
+  @@map("login_attempts")
+}
+
+// ─── SALA DE REUNIÓN ──────────────────────────────────────────
+
+enum MeetingType {
+  VIRTUAL
+  PRESENCIAL
+  CANCELLED
+}
+
+enum MeetingRoomStatus {
+  OPEN       // Aceptando solicitudes
+  SCHEDULED  // Reunión definida (virtual o presencial)
+  CANCELLED  // Cancelada por el tutor
+}
+
+model MeetingRoom {
+  id          String            @id @default(cuid())
+  tutor       User              @relation("TutorRooms", fields: [tutorId], references: [id])
+  tutorId     String
+  name        String            // Nombre del grupo (ej: "Consultas 3° Grado")
+  status      MeetingRoomStatus @default(OPEN)
+
+  // Tipo de reunión definida
+  meetingType   MeetingType?
+  meetingTitle  String?        // Encabezado/título
+  meetingDetail String?        // Link (virtual) o descripción (presencial)
+  cancelReason  String?        // Justificación si se cancela
+
+  participants  MeetingParticipant[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("meeting_rooms")
+}
+
+model MeetingParticipant {
+  id     String      @id @default(cuid())
+  room   MeetingRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  roomId String
+  user   User        @relation("UserRooms", fields: [userId], references: [id])
+  userId String
+
+  cancelledAt     DateTime?
+  cancelReason    String?
+
+  createdAt DateTime @default(now())
+
+  @@unique([roomId, userId])
+  @@map("meeting_participants")
+}
